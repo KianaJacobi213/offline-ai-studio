@@ -10,15 +10,19 @@ export const TIER2_MIN_STORAGE_GB = 1.5;
 export const MIN_LLM_MEMORY_GB = 4;
 
 export const DEFAULT_WEBLLM_F16_IDS = [
+  'gemma-4-E2B-it-q4f16_1-MLC',
   'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC',
   'Qwen3.5-4B-q4f16_1-MLC',
   'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC',
-  'Qwen3.5-2B-q4f16_1-MLC',
+  'gemma-2-2b-it-q4f16_1-MLC',
+  'gemma3-1b-it-q4f16_1-MLC',
   'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
 ];
 
 export const DEFAULT_WEBLLM_F32_IDS = [
+  'gemma-4-E2B-it-q4f32_1-MLC',
   'Qwen2.5-Coder-3B-Instruct-q4f32_1-MLC',
+  'gemma-2-2b-it-q4f32_1-MLC',
   'Qwen2.5-Coder-1.5B-Instruct-q4f32_1-MLC',
   'Qwen2.5-Coder-0.5B-Instruct-q4f32_1-MLC',
 ];
@@ -26,15 +30,23 @@ export const DEFAULT_WEBLLM_F32_IDS = [
 export const WASM_MODELS: ModelCandidate[] = [
   {
     id: 'onnx-community/Qwen2.5-Coder-0.5B-Instruct',
-    label: 'Qwen2.5-Coder 0.5B (CPU WASM q4)',
+    label: 'Qwen2.5-Coder 0.5B (CPU WASM q4, fastest)',
     engine: 'wasm',
     tier: 2,
     estimatedDownloadMB: 520,
     contextWindowSize: 2048,
   },
   {
+    id: 'onnx-community/gemma-3-1b-it-ONNX-GQA',
+    label: 'Gemma 3 1B (CPU WASM q4)',
+    engine: 'wasm',
+    tier: 2,
+    estimatedDownloadMB: 880,
+    contextWindowSize: 2048,
+  },
+  {
     id: 'onnx-community/Qwen2.5-Coder-1.5B-Instruct',
-    label: 'Qwen2.5-Coder 1.5B (CPU WASM q4)',
+    label: 'Qwen2.5-Coder 1.5B (CPU WASM q4, code)',
     engine: 'wasm',
     tier: 2,
     estimatedDownloadMB: 1150,
@@ -45,6 +57,11 @@ export const WASM_MODELS: ModelCandidate[] = [
 // Fallback catalog matching verified @mlc-ai/web-llm prebuiltAppConfig entries
 // (used when callers don't pass prebuiltAppConfig directly, e.g., pure unit tests).
 export const BUILTIN_WEBLLM_CATALOG: WebLLMModelRecordLike[] = [
+  { model_id: 'gemma-4-E2B-it-q4f16_1-MLC', vram_required_MB: 3387, low_resource_required: false, overrides: { context_window_size: 4096 } },
+  { model_id: 'gemma-4-E2B-it-q4f32_1-MLC', vram_required_MB: 3863, low_resource_required: false, overrides: { context_window_size: 4096 } },
+  { model_id: 'gemma-2-2b-it-q4f16_1-MLC', vram_required_MB: 1895, low_resource_required: false, overrides: { context_window_size: 4096 } },
+  { model_id: 'gemma-2-2b-it-q4f32_1-MLC', vram_required_MB: 2509, low_resource_required: false, overrides: { context_window_size: 4096 } },
+  { model_id: 'gemma3-1b-it-q4f16_1-MLC', vram_required_MB: 711, low_resource_required: true, overrides: { context_window_size: 4096 } },
   { model_id: 'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC', vram_required_MB: 5107, low_resource_required: false },
   { model_id: 'Qwen3.5-4B-q4f16_1-MLC', vram_required_MB: 3868, low_resource_required: false },
   { model_id: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC', vram_required_MB: 2505, low_resource_required: true },
@@ -71,7 +88,11 @@ function fitsStorage(availableGB: number | null, neededMB: number): boolean {
   return availableGB >= neededMB / 1024 + 0.5;
 }
 
-function chooseContextWindow(profile: HardwareProfile): number {
+function chooseContextWindow(profile: HardwareProfile, modelId: string): number {
+  // Keep Gemma MLC models at their tested 4096 KV-cache budget to avoid laptop GPU OOM.
+  if (/^gemma/i.test(modelId)) {
+    return 4096;
+  }
   if (profile.deviceMemoryGB !== null && profile.deviceMemoryGB < 8) {
     return 4096;
   }
@@ -132,12 +153,13 @@ export function selectTier(profile: HardwareProfile, options: LadderOptions = {}
         `WebGPU available, but free storage (${profile.storageAvailableGB.toFixed(2)} GB) is below Tier 1 minimum (${TIER1_MIN_STORAGE_GB} GB).`,
       );
     } else {
-      const ctx = chooseContextWindow(profile);
       const preferredIds = profile.hasShaderF16
         ? highMemory
           ? DEFAULT_WEBLLM_F16_IDS
-          : DEFAULT_WEBLLM_F16_IDS.filter((id) => !id.includes('-7B-'))
-        : DEFAULT_WEBLLM_F32_IDS;
+          : ['gemma3-1b-it-q4f16_1-MLC', 'gemma-2-2b-it-q4f16_1-MLC', 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC', 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC']
+        : highMemory
+          ? DEFAULT_WEBLLM_F32_IDS
+          : DEFAULT_WEBLLM_F32_IDS.filter((id) => !id.includes('gemma-4-E2B'));
 
       if (!profile.hasShaderF16) {
         warnings.push('WebGPU adapter lacks shader-f16; using q4f32_1 fallback model.');
@@ -155,7 +177,7 @@ export function selectTier(profile: HardwareProfile, options: LadderOptions = {}
           engine: 'webllm',
           tier: 1,
           estimatedDownloadMB: estMB,
-          contextWindowSize: ctx,
+          contextWindowSize: chooseContextWindow(profile, record.model_id),
         });
       }
 

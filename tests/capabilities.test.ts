@@ -29,8 +29,9 @@ describe('capabilities & 3-tier ladder', () => {
     expect(profile.hasDirectoryPicker).toBe(true);
     expect(selection.tier).toBe(1);
     expect(selection.engine).toBe('webllm');
-    expect(selection.modelId).toContain('q4f16_1');
-    expect(selection.contextWindowSize).toBe(8192);
+    expect(selection.modelId).toBe('gemma-4-E2B-it-q4f16_1-MLC');
+    expect(selection.contextWindowSize).toBe(4096);
+    expect(selection.alternatives.some((m) => m.id === 'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC')).toBe(true);
   });
 
   it('(2) selects Tier 1 WebLLM q4f32_1 fallback when WebGPU lacks shader-f16', async () => {
@@ -55,8 +56,31 @@ describe('capabilities & 3-tier ladder', () => {
     expect(profile.hasShaderF16).toBe(false);
     expect(selection.tier).toBe(1);
     expect(selection.engine).toBe('webllm');
-    expect(selection.modelId).toContain('q4f32_1');
+    expect(selection.modelId).toBe('gemma-4-E2B-it-q4f32_1-MLC');
     expect(selection.warnings.some((w) => w.includes('shader-f16'))).toBe(true);
+  });
+
+  it('(2b) selects ultra-light Gemma 3 1B on 4 GB WebGPU laptops', async () => {
+    const profile = await probeCapabilities({
+      navigator: {
+        gpu: {
+          requestAdapter: async () => ({
+            features: { has: (f: string) => f === 'shader-f16' },
+          }),
+        },
+        deviceMemory: 4,
+        onLine: true,
+        storage: {
+          estimate: async () => ({ quota: 6 * 1024 ** 3, usage: 0 }),
+        },
+      },
+      window: {},
+    });
+
+    const selection = selectTier(profile);
+    expect(selection.tier).toBe(1);
+    expect(selection.modelId).toBe('gemma3-1b-it-q4f16_1-MLC');
+    expect(selection.contextWindowSize).toBe(4096);
   });
 
   it('(3) selects Tier 2 Transformers.js WASM when navigator.gpu is undefined', async () => {
@@ -78,6 +102,26 @@ describe('capabilities & 3-tier ladder', () => {
     expect(selection.tier).toBe(2);
     expect(selection.engine).toBe('wasm');
     expect(selection.modelId).toContain('Qwen2.5-Coder-0.5B-Instruct');
+  });
+
+  it('(3b) selects Gemma 3 1B WASM on 8 GB no-WebGPU laptops', async () => {
+    const profile = await probeCapabilities({
+      navigator: {
+        gpu: undefined,
+        deviceMemory: 8,
+        onLine: true,
+        storage: {
+          estimate: async () => ({ quota: 8 * 1024 ** 3, usage: 0 }),
+        },
+      },
+      window: {},
+    });
+
+    const selection = selectTier(profile);
+    expect(selection.tier).toBe(2);
+    expect(selection.engine).toBe('wasm');
+    expect(selection.modelId).toBe('onnx-community/gemma-3-1b-it-ONNX-GQA');
+    expect(selection.alternatives.some((m) => m.id === 'onnx-community/Qwen2.5-Coder-1.5B-Instruct')).toBe(true);
   });
 
   it('(4) drops to Tier 3 Survival Mode when free storage is < 1.5 GB', async () => {
