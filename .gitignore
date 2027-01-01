@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/ort/
+source_knowledge/docs/cursuri/
 .venv/
 __pycache__/
 *.log

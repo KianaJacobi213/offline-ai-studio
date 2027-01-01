@@ -24,10 +24,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install pypdf and build knowledge index
+      - name: Build knowledge index if missing
         run: |
-          pip install --quiet pypdf
-          python3 scripts/build_knowledge.py
+          if [ ! -f public/knowledge.json ]; then
+            pip install --quiet pypdf
+            python3 scripts/build_knowledge.py
+          else
+            echo "Using prebuilt public/knowledge.json"
+          fi
 
       - uses: actions/setup-node@v4
         with:

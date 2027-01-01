@@ -45,7 +45,13 @@ const STOP_WORDS = new Set([
 ]);
 
 export function tokenize(text: string): string[] {
-  const raw = text.toLowerCase().match(/[a-z0-9_]+/g);
+  // Fold diacritics (e.g., Romanian funcții -> functii, interfețe -> interfete)
+  // so queries match accurately with or without accents.
+  const folded = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const raw = folded.match(/[a-z0-9_]+/g);
   if (!raw) return [];
   return raw.filter((tok) => tok.length >= 2 && !STOP_WORDS.has(tok));
 }

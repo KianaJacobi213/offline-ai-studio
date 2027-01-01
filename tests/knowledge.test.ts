@@ -63,6 +63,23 @@ describe('BM25 knowledge engine & prompt budgeting', () => {
     expect(htmlHits[0]?.chunk.source).toBe('docs/dashboard.html');
   });
 
+  it('matches Romanian terms identically with or without diacritics', () => {
+    const roIndex = new BM25Index([
+      {
+        id: 'docs/curs3.docx#c1',
+        source: 'docs/Curs 3 - Funcții.docx',
+        kind: 'doc',
+        page: null,
+        startLine: 1,
+        endLine: 5,
+        text: 'Definirea funcțiilor în Python și gestionarea interfețelor grafice pentru clienți.',
+      },
+    ]);
+
+    expect(roIndex.search('functii interfete clienti')[0]?.chunk.source).toBe('docs/Curs 3 - Funcții.docx');
+    expect(roIndex.search('funcțiilor clienți')[0]?.chunk.source).toBe('docs/Curs 3 - Funcții.docx');
+  });
+
   it('caps always/ rules at 1,500 chars and truncates retrieved chunks within token budget', () => {
     const bigAlways: KnowledgeChunk[] = [
       {
