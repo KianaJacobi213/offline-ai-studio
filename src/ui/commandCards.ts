@@ -83,7 +83,7 @@ export function buildBatScript(powershellOrCmd: string): string {
   return `@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -Command "${escaped}"\r\npause\r\n`;
 }
 
-async function copyText(text: string): Promise<void> {
+export async function copyText(text: string): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text);
     return;

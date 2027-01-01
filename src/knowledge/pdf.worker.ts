@@ -3,6 +3,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { chunkText, type KnowledgeChunk } from './bm25';
+import { extractTextFromPdfItems, type PdfTextItemLike } from './pdfText';
 
 // Point PDF.js to the Vite-bundled local worker (zero external CDN requests).
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -37,11 +38,7 @@ self.onmessage = async (event: MessageEvent<PdfWorkerRequest>) => {
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const content = await page.getTextContent();
-      const text = content.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const text = extractTextFromPdfItems(content.items as PdfTextItemLike[]);
 
       if (text) {
         chunks.push(...chunkText(text, source, 'private', { page: pageNum }));

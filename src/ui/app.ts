@@ -14,7 +14,8 @@ import { buildUnifiedDiff } from '../workspace/diffPreview';
 import { WorkspaceAdapter } from '../workspace/fsAdapter';
 import { normalizePath } from '../workspace/paths';
 import { parseToolActions, type ParsedToolAction } from '../workspace/toolParser';
-import { extractCommandCards, renderCommandCard } from './commandCards';
+import { copyText, extractCommandCards, renderCommandCard } from './commandCards';
+import { renderRichMessage, suggestFilenameForLanguage } from './markdown';
 import { OfflineBanner } from './offlineBanner';
 
 const STARTER_HTML = `<!doctype html>
@@ -48,12 +49,17 @@ const STARTER_HTML = `<!doctype html>
 </html>
 `;
 
-const SYSTEM_PROMPT = [
-  'You are an offline coding assistant inside a 3-pane browser IDE.',
-  'Be concise and accurate. Always use POSIX forward slashes (/) in file paths.',
-  'To propose a file edit, emit a fenced JSON block with {"action":"write_file"|"create_file"|"read_file","path":"...","content":"..."}.',
-  'Do not suggest CDN links, Google Fonts, or external scripts.',
+const BASE_SYSTEM_PROMPT = [
+  'You are an expert offline coding assistant inside a 3-pane browser IDE (Files | Chat | Editor & Live HTML Sandbox).',
+  'When PDF or reference snippets are provided, follow their code instructions accurately and cite their filenames/pages. When asked to build something new, think carefully and generate complete, runnable, bug-free code on your own.',
+  'Always emit complete fenced code blocks (e.g., ```html, ```python, ```js) so the user can apply or preview them in one click. Never use external CDNs, Google Fonts, or remote scripts.',
+  'Always use POSIX forward slashes (/) in file paths. To edit a workspace file directly, you may also emit a fenced JSON block with {"action":"write_file"|"create_file"|"read_file","path":"...","content":"..."}.',
 ].join('\n');
+
+const DEEP_THINK_ADDON =
+  'Before writing code, reason step-by-step inside <think>...</think> tags (edge cases, data flow, syntax), then present the clean final explanation and complete code outside the tags.';
+
+const MAX_ACTIVE_FILE_CHARS = 1600;
 
 interface PendingPdfJob {
   resolve: (chunks: KnowledgeChunk[]) => void;
@@ -97,6 +103,8 @@ export class OfflineStudioApp {
   private messagesEl!: HTMLElement;
   private promptInputEl!: HTMLTextAreaElement;
   private sendBtnEl!: HTMLButtonElement;
+  private deepThinkEl!: HTMLInputElement;
+  private includeActiveFileEl!: HTMLInputElement;
   private activeFileLabelEl!: HTMLElement;
   private editorEl!: HTMLTextAreaElement;
   private previewEl!: HTMLIFrameElement;
@@ -226,10 +234,29 @@ export class OfflineStudioApp {
         <div class="btn-row">
           <button type="button" id="btn-download-model" class="btn btn-primary btn-xs">Download for Offline Use</button>
           <button type="button" id="btn-abort" class="btn btn-xs" disabled>Stop</button>
+          <button type="button" id="btn-clear-chat" class="btn btn-xs" title="Reset conversation context">Clear</button>
         </div>
       </div>
       <div id="device-lost-bar" class="warning-bar hidden"></div>
       <div id="chat-messages" class="chat-messages"></div>
+      <div class="composer-extras">
+        <div class="prompt-chips">
+          <button type="button" class="chip" data-prompt="Build a complete single-file offline HTML/CSS/JS app for: ">Build HTML App</button>
+          <button type="button" class="chip" data-prompt="Follow the uploaded PDF code instructions and generate the complete runnable code.">Follow PDF</button>
+          <button type="button" class="chip" data-prompt="Review and improve the active file in my editor. Explain any bugs and output the fixed code.">Debug Active File</button>
+          <button type="button" class="chip" data-prompt="Write a clean, well-structured Python script for: ">Python Script</button>
+        </div>
+        <div class="composer-toggles">
+          <label class="toggle-label" title="Ask the model to reason step-by-step inside a collapsible Thinking box before answering">
+            <input type="checkbox" id="toggle-deep-think" checked />
+            Deep Think
+          </label>
+          <label class="toggle-label" title="Include a snippet of the currently open editor file in your prompt context">
+            <input type="checkbox" id="toggle-active-file" checked />
+            Active file
+          </label>
+        </div>
+      </div>
       <form id="chat-form" class="chat-composer">
         <textarea id="prompt-input" rows="2" placeholder="Ask about your PDFs/code or request an HTML/JS/Python edit…"></textarea>
         <button type="submit" id="btn-send" class="btn btn-primary">Send</button>
@@ -274,6 +301,8 @@ export class OfflineStudioApp {
     this.messagesEl = this.q('#chat-messages');
     this.promptInputEl = this.q<HTMLTextAreaElement>('#prompt-input');
     this.sendBtnEl = this.q<HTMLButtonElement>('#btn-send');
+    this.deepThinkEl = this.q<HTMLInputElement>('#toggle-deep-think');
+    this.includeActiveFileEl = this.q<HTMLInputElement>('#toggle-active-file');
     this.activeFileLabelEl = this.q('#active-file-label');
     this.editorEl = this.q<HTMLTextAreaElement>('#code-editor');
     this.previewEl = this.q<HTMLIFrameElement>('#html-preview');
@@ -346,6 +375,17 @@ export class OfflineStudioApp {
       void this.handleDownloadSelectedModel();
     });
     this.abortBtnEl.addEventListener('click', () => this.engine.abort());
+    this.q('#btn-clear-chat').addEventListener('click', () => {
+      this.chatHistory = [];
+      this.messagesEl.innerHTML = '';
+      this.appendSystemNote('Chat context cleared.');
+    });
+    for (const chip of this.root.querySelectorAll<HTMLButtonElement>('.chip[data-prompt]')) {
+      chip.addEventListener('click', () => {
+        this.promptInputEl.value = chip.dataset.prompt ?? '';
+        this.promptInputEl.focus();
+      });
+    }
 
     // Chat form
     this.q('#chat-form').addEventListener('submit', (e) => {
@@ -588,6 +628,11 @@ export class OfflineStudioApp {
           ? await this.extractPdfViaWorker(file)
           : chunkText(await file.text(), source, 'private');
 
+        if (isPdf && chunks.length === 0) {
+          this.dropStatusEl.textContent = `${file.name} appears to be scanned/image-only (no selectable text found).`;
+          continue;
+        }
+
         await this.localStore.saveDocument({
           source,
           name: file.name,
@@ -742,16 +787,16 @@ export class OfflineStudioApp {
     this.appendUserMessage(prompt);
 
     const hits = this.bm25.search(prompt, 5);
-    const budgetTokens = this.engine.getContextWindowSize()
-      ? Math.max(400, Math.floor(this.engine.getContextWindowSize() * 0.4))
-      : 1200;
+    const ctxWindow = this.engine.getContextWindowSize() || 4096;
+    const deepThink = this.deepThinkEl.checked;
+    const budgetTokens = Math.max(400, Math.floor(ctxWindow * 0.35));
     const rag = buildPromptContext(this.bm25.getAlwaysChunks(), hits, { maxTokens: budgetTokens });
 
     // Tier 3 Survival Mode: instant cited offline BM25 answer without waiting on LLM weights.
     if (this.engine.getActiveEngine() === 'survival') {
       if (hits.length === 0) {
         this.appendAssistantMessage(
-          'No model is loaded yet (Tier 3 Survival Mode) and no knowledge chunks matched your query. Drop PDFs/docs into the Private Dropzone or click **Download for Offline Use** for AI chat.',
+          'No model is loaded yet (Tier 3 Survival Mode) and no knowledge chunks matched your query. Drop PDFs/docs into the Private Dropzone or click "Download for Offline Use" for AI chat.',
         );
         return;
       }
@@ -763,10 +808,17 @@ export class OfflineStudioApp {
       return;
     }
 
+    const activeFileSnippet =
+      this.includeActiveFileEl.checked && this.editorEl.value.trim()
+        ? `\nActive editor file (${this.activeFile}):\n\`\`\`\n${this.editorEl.value.slice(0, MAX_ACTIVE_FILE_CHARS)}${this.editorEl.value.length > MAX_ACTIVE_FILE_CHARS ? '\n... (truncated)' : ''}\n\`\`\``
+        : '';
+
     const systemContent = [
-      SYSTEM_PROMPT,
+      BASE_SYSTEM_PROMPT,
+      deepThink ? DEEP_THINK_ADDON : '',
       rag.alwaysText ? `\nWorkspace rules:\n${rag.alwaysText}` : '',
-      rag.retrievedText ? `\nRelevant offline references:\n${rag.retrievedText}` : '',
+      rag.retrievedText ? `\nRelevant offline PDF/code references:\n${rag.retrievedText}` : '',
+      activeFileSnippet,
     ]
       .filter(Boolean)
       .join('\n');
@@ -776,22 +828,25 @@ export class OfflineStudioApp {
     const messages: ChatMessage[] = [{ role: 'system', content: systemContent }, ...recentHistory];
 
     const bubble = this.appendAssistantMessage('…', rag.citations);
-    const bodyEl = bubble.querySelector('.msg-body')!;
+    const bodyEl = bubble.querySelector('.msg-body') as HTMLElement;
     let streamed = '';
+    const isWasm = this.engine.getActiveEngine() === 'wasm';
+    const maxTokens = isWasm ? (deepThink ? 768 : 512) : deepThink ? 2048 : 1024;
+    const temperature = deepThink ? 0.3 : 0.15;
 
     // Temporarily stream tokens directly into the active assistant bubble.
     const prevOnToken = (this.engine as unknown as { events: { onToken?: (t: string) => void } }).events.onToken;
     (this.engine as unknown as { events: { onToken?: (t: string) => void } }).events.onToken = (tok: string) => {
       streamed += tok;
-      bodyEl.textContent = streamed;
+      renderRichMessage(bodyEl, streamed, { isStreaming: true });
       this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     };
 
     try {
-      const fullText = await this.engine.generate(messages);
+      const fullText = await this.engine.generate(messages, { maxTokens, temperature });
       const finalText = fullText || streamed;
       this.chatHistory.push({ role: 'assistant', content: finalText });
-      bodyEl.textContent = finalText;
+      this.renderRichInto(bodyEl, finalText);
       this.attachRichWidgets(bubble, finalText);
     } catch (err) {
       bodyEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
@@ -902,12 +957,44 @@ export class OfflineStudioApp {
     this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
   }
 
+  private renderRichInto(target: HTMLElement, text: string): void {
+    renderRichMessage(target, text, {
+      onCopyCode: (code, btn) => {
+        void copyText(code).then(() => {
+          btn.textContent = 'Copied!';
+          setTimeout(() => (btn.textContent = 'Copy'), 1200);
+        });
+      },
+      onApplyToEditor: (language, code) => {
+        const targetPath =
+          (language === 'html' || language === 'htm') && this.activeFile.endsWith('.html')
+            ? this.activeFile
+            : suggestFilenameForLanguage(language);
+        void this.workspace.writeFile(targetPath, code).then(async () => {
+          await this.refreshFileList();
+          await this.openFileInEditor(targetPath);
+          this.appendSystemNote(`Loaded generated code into ${targetPath}.`);
+        });
+      },
+      onRunPreview: (code) => {
+        void this.workspace.writeFile(this.activeFile.endsWith('.html') ? this.activeFile : 'generated.html', code).then(async (saved) => {
+          await this.refreshFileList();
+          await this.openFileInEditor(saved);
+          if (this.rightMode === 'code') {
+            this.setRightMode('split');
+          }
+          this.previewEl.srcdoc = code;
+        });
+      },
+    });
+  }
+
   private appendAssistantMessage(text: string, citations: string[] = []): HTMLElement {
     const el = document.createElement('div');
     el.className = 'msg msg-assistant';
     const body = document.createElement('div');
     body.className = 'msg-body';
-    body.textContent = text;
+    this.renderRichInto(body, text);
     el.appendChild(body);
 
     if (citations.length > 0) {
