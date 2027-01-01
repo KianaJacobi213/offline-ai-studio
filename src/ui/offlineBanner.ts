@@ -12,57 +12,48 @@ export interface OfflineBannerState {
   statusText: string;
 }
 
+const BRAND_ICON_SVG = `<svg width="20" height="20" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+  <rect width="128" height="128" rx="26" fill="#1B2336" stroke="#334155" stroke-width="6"/>
+  <path d="M46 46L28 64L46 82" stroke="#22C55E" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M82 46L100 64L82 82" stroke="#22C55E" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M72 34L56 94" stroke="#94A3B8" stroke-width="8" stroke-linecap="round"/>
+</svg>`;
+
 export class OfflineBanner {
   readonly element: HTMLElement;
+  private readonly leftSlot: HTMLElement;
+  private readonly rightSlot: HTMLElement;
   private readonly readyPill: HTMLElement;
-  private readonly storagePill: HTMLElement;
-  private readonly networkPill: HTMLElement;
   private readonly warningBar: HTMLElement;
   private readonly progressWrap: HTMLElement;
   private readonly progressFill: HTMLElement;
   private readonly progressLabel: HTMLElement;
-  private readonly persistBtn: HTMLButtonElement;
 
-  constructor(onRequestPersist: () => Promise<void>) {
+  constructor(_onRequestPersist: () => Promise<void>) {
     this.element = document.createElement('header');
     this.element.className = 'topbar';
 
+    const topRow = document.createElement('div');
+    topRow.className = 'topbar-row';
+
+    this.leftSlot = document.createElement('div');
+    this.leftSlot.className = 'topbar-left';
     const brand = document.createElement('div');
     brand.className = 'brand';
-    const title = document.createElement('strong');
-    title.textContent = 'Offline AI Studio';
-    const subtitle = document.createElement('span');
-    subtitle.className = 'muted';
-    subtitle.textContent = 'Universal PWA';
-    brand.append(title, subtitle);
+    brand.innerHTML = `${BRAND_ICON_SVG}<strong>Offline AI Studio</strong>`;
+    this.leftSlot.appendChild(brand);
 
-    const pills = document.createElement('div');
-    pills.className = 'topbar-pills';
-
-    this.networkPill = document.createElement('span');
-    this.networkPill.className = 'pill pill-muted';
-
-    this.storagePill = document.createElement('span');
-    this.storagePill.className = 'pill pill-muted';
+    this.rightSlot = document.createElement('div');
+    this.rightSlot.className = 'topbar-right';
 
     this.readyPill = document.createElement('span');
     this.readyPill.className = 'pill pill-amber';
     this.readyPill.textContent = 'Caching…';
+    this.readyPill.setAttribute('role', 'status');
+    this.readyPill.setAttribute('aria-live', 'polite');
 
-    this.persistBtn = document.createElement('button');
-    this.persistBtn.type = 'button';
-    this.persistBtn.className = 'btn btn-xs';
-    this.persistBtn.textContent = 'Keep Offline';
-    this.persistBtn.title = 'Request persistent browser storage so cached AI weights are not evicted.';
-    this.persistBtn.addEventListener('click', () => {
-      void onRequestPersist();
-    });
-
-    pills.append(this.networkPill, this.storagePill, this.persistBtn, this.readyPill);
-
-    const topRow = document.createElement('div');
-    topRow.className = 'topbar-row';
-    topRow.append(brand, pills);
+    this.rightSlot.appendChild(this.readyPill);
+    topRow.append(this.leftSlot, this.rightSlot);
 
     this.warningBar = document.createElement('div');
     this.warningBar.className = 'warning-bar hidden';
@@ -81,39 +72,39 @@ export class OfflineBanner {
     this.element.append(topRow, this.warningBar, this.progressWrap);
   }
 
+  mountLeftControl(el: HTMLElement): void {
+    this.leftSlot.appendChild(el);
+  }
+
+  mountRightControl(el: HTMLElement): void {
+    this.rightSlot.insertBefore(el, this.readyPill);
+  }
+
   update(state: OfflineBannerState): void {
     const online = state.profile ? state.profile.online : navigator.onLine;
-    this.networkPill.textContent = online ? 'Online' : 'Offline';
-    this.networkPill.className = online ? 'pill pill-blue' : 'pill pill-amber';
-
-    if (state.profile) {
-      if (state.profile.storageAvailableGB !== null) {
-        const persisted = state.profile.storagePersisted ? ' • Persisted' : '';
-        this.storagePill.textContent = `${state.profile.storageAvailableGB.toFixed(1)} GB free${persisted}`;
-      } else {
-        this.storagePill.textContent = 'Quota N/A';
-      }
-      this.persistBtn.classList.toggle(
-        'hidden',
-        !state.profile.storagePersistSupported || state.profile.storagePersisted,
-      );
-    } else {
-      this.storagePill.textContent = 'Storage…';
-    }
-
+    const freeGB =
+      state.profile?.storageAvailableGB !== null && state.profile?.storageAvailableGB !== undefined
+        ? `${state.profile.storageAvailableGB.toFixed(1)} GB free`
+        : 'Quota N/A';
+    const persisted = state.profile?.storagePersisted ? ' • Persisted' : '';
     const appShellReady = state.swReady && state.knowledgeLoaded;
+
     if (appShellReady && (state.modelReady || state.modelCached)) {
-      this.readyPill.textContent = 'Ready Offline';
+      this.readyPill.textContent = online ? 'Ready Offline' : 'Offline';
       this.readyPill.className = 'pill pill-green';
     } else if (appShellReady) {
-      this.readyPill.textContent = 'Ready Offline (Search + Editor)';
+      this.readyPill.textContent = online ? 'Ready Offline' : 'Offline';
       this.readyPill.className = 'pill pill-green';
     } else {
-      this.readyPill.textContent = state.swReady ? 'Indexing…' : 'Caching App…';
+      this.readyPill.textContent = state.swReady ? 'Loading…' : 'Caching…';
       this.readyPill.className = 'pill pill-amber';
     }
+    this.readyPill.title = `${online ? 'Online' : 'Offline'} • ${freeGB}${persisted}${state.modelReady ? ' • AI loaded' : ' • Search & editor ready'}`;
 
-    const warnings = state.selection?.warnings ?? [];
+    // Only surface high-value warnings (low storage / offline model warning / no shader-f16).
+    const warnings = (state.selection?.warnings ?? []).filter(
+      (w) => !w.includes('Storage quota API unavailable'),
+    );
     if (warnings.length > 0) {
       this.warningBar.textContent = warnings.join(' • ');
       this.warningBar.classList.remove('hidden');
@@ -128,7 +119,7 @@ export class OfflineBanner {
       this.progressWrap.classList.remove('hidden');
     } else if (state.downloading) {
       this.progressFill.style.width = '5%';
-      this.progressLabel.textContent = state.statusText || 'Initializing model…';
+      this.progressLabel.textContent = state.statusText || 'Downloading AI model…';
       this.progressWrap.classList.remove('hidden');
     } else {
       this.progressWrap.classList.add('hidden');

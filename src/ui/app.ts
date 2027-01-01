@@ -24,25 +24,27 @@ const STARTER_HTML = `<!doctype html>
     <meta charset="utf-8" />
     <title>Offline Sandbox</title>
     <style>
-      body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; padding: 1.5rem; margin: 0; }
-      .card { border: 1px solid #30363d; background: #161b22; border-radius: 10px; padding: 1rem 1.25rem; max-width: 460px; }
-      button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; font-weight: 600; }
-      button:hover { background: #2ea043; }
-      p { color: #8b949e; line-height: 1.5; }
+      body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem; margin: 0; }
+      .card { border: 1px solid #334155; background: #1b2336; border-radius: 12px; padding: 1.5rem; max-width: 420px; }
+      h2 { margin: 0 0 0.5rem; font-size: 1.25rem; }
+      p { color: #94a3b8; line-height: 1.55; margin: 0 0 1rem; }
+      button { background: #22c55e; color: #0f172a; border: 0; border-radius: 8px; padding: 0.55rem 1rem; cursor: pointer; font-weight: 700; }
+      button:hover { background: #16a34a; }
+      #out { margin-top: 0.85rem; margin-bottom: 0; color: #86efac; font-size: 0.9rem; }
     </style>
   </head>
   <body>
     <div class="card">
-      <h2>Live Offline HTML Sandbox</h2>
-      <p>Edit this file in the code pane — changes render immediately inside a sandboxed iframe with zero internet connection.</p>
-      <button id="btn">Run Offline JS</button>
+      <h2>Live Offline Preview</h2>
+      <p>Ask the AI to build any HTML app or edit this code — it runs right here offline.</p>
+      <button id="btn">Test Offline JS</button>
       <p id="out"></p>
     </div>
     <script>
       let n = 0;
       document.getElementById('btn').addEventListener('click', () => {
         n++;
-        document.getElementById('out').textContent = 'Click #' + n + ' executed offline at ' + new Date().toLocaleTimeString();
+        document.getElementById('out').textContent = 'Ran offline #' + n + ' at ' + new Date().toLocaleTimeString();
       });
     </script>
   </body>
@@ -50,7 +52,7 @@ const STARTER_HTML = `<!doctype html>
 `;
 
 const BASE_SYSTEM_PROMPT = [
-  'You are an expert offline coding assistant inside a 3-pane browser IDE (Files | Chat | Editor & Live HTML Sandbox).',
+  'You are an expert offline coding assistant inside a clean browser studio (PDFs/Files | Chat | Code & Live Preview).',
   'When PDF or reference snippets are provided, follow their code instructions accurately and cite their filenames/pages. When asked to build something new, think carefully and generate complete, runnable, bug-free code on your own.',
   'Always emit complete fenced code blocks (e.g., ```html, ```python, ```js) so the user can apply or preview them in one click. Never use external CDNs, Google Fonts, or remote scripts.',
   'Always use POSIX forward slashes (/) in file paths. To edit a workspace file directly, you may also emit a fenced JSON block with {"action":"write_file"|"create_file"|"read_file","path":"...","content":"..."}.',
@@ -60,6 +62,11 @@ const DEEP_THINK_ADDON =
   'Before writing code, reason step-by-step inside <think>...</think> tags (edge cases, data flow, syntax), then present the clean final explanation and complete code outside the tags.';
 
 const MAX_ACTIVE_FILE_CHARS = 1600;
+
+const ICON_PANEL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>`;
+const ICON_CODE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
+const ICON_UPLOAD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`;
+const ICON_SEND = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
 
 interface PendingPdfJob {
   resolve: (chunks: KnowledgeChunk[]) => void;
@@ -77,7 +84,9 @@ export class OfflineStudioApp {
   private privateChunks: KnowledgeChunk[] = [];
   private chatHistory: ChatMessage[] = [];
   private activeFile = 'index.html';
-  private rightMode: 'split' | 'code' | 'preview' = 'split';
+  private rightMode: 'split' | 'code' | 'preview' = 'preview';
+  private sidebarOpen = false;
+  private previewOpen = true;
   private swReady = false;
   private knowledgeLoaded = false;
   private downloading = false;
@@ -89,18 +98,27 @@ export class OfflineStudioApp {
   private pdfJobs = new Map<string, PendingPdfJob>();
 
   // DOM references
+  private gridEl!: HTMLElement;
+  private sidebarEl!: HTMLElement;
+  private rightPaneEl!: HTMLElement;
+  private toggleSidebarBtn!: HTMLButtonElement;
+  private togglePreviewBtn!: HTMLButtonElement;
+  private tabPdfsBtn!: HTMLButtonElement;
+  private tabFilesBtn!: HTMLButtonElement;
+  private panelPdfsEl!: HTMLElement;
+  private panelFilesEl!: HTMLElement;
   private fileListEl!: HTMLElement;
   private backendBadgeEl!: HTMLElement;
   private knowledgeCountEl!: HTMLElement;
   private privateDocsListEl!: HTMLElement;
   private searchInputEl!: HTMLInputElement;
   private searchResultsEl!: HTMLElement;
-  private tierBadgeEl!: HTMLElement;
   private modelSelectEl!: HTMLSelectElement;
   private downloadBtnEl!: HTMLButtonElement;
   private abortBtnEl!: HTMLButtonElement;
   private deviceLostBarEl!: HTMLElement;
   private messagesEl!: HTMLElement;
+  private emptyHeroEl!: HTMLElement;
   private promptInputEl!: HTMLTextAreaElement;
   private sendBtnEl!: HTMLButtonElement;
   private deepThinkEl!: HTMLInputElement;
@@ -123,14 +141,19 @@ export class OfflineStudioApp {
       onStatus: (status, detail) => {
         this.downloading = status === 'downloading';
         this.statusText = detail ?? status;
+        this.abortBtnEl.classList.toggle('hidden', status !== 'generating');
         this.abortBtnEl.disabled = status !== 'generating';
         this.sendBtnEl.disabled = status === 'generating' || status === 'downloading';
         this.downloadBtnEl.disabled = status === 'downloading' || status === 'generating';
         if (status === 'ready') {
           this.progress = null;
+          this.downloadBtnEl.textContent = 'AI Ready';
+          this.downloadBtnEl.classList.remove('btn-primary');
+          this.downloadBtnEl.classList.add('btn-ready');
           this.deviceLostBarEl.classList.add('hidden');
+        } else if (status === 'downloading') {
+          this.downloadBtnEl.textContent = 'Downloading…';
         }
-        this.updateTierBadge();
         this.syncBanner();
       },
       onProgress: (p) => {
@@ -140,11 +163,11 @@ export class OfflineStudioApp {
       onDeviceLost: (reason) => {
         this.deviceLostBarEl.textContent = '';
         const span = document.createElement('span');
-        span.textContent = `WebGPU device lost (${reason}). Switch to Tier 2 WASM CPU fallback? `;
+        span.textContent = `GPU reset (${reason}). `;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'btn btn-xs';
-        btn.textContent = 'Switch to WASM CPU';
+        btn.className = 'btn btn-xs btn-primary';
+        btn.textContent = 'Switch to CPU Mode';
         btn.addEventListener('click', () => {
           void this.handleFallbackToWasm();
         });
@@ -161,8 +184,11 @@ export class OfflineStudioApp {
   }
 
   async mount(): Promise<void> {
+    // Start calm and focused on chat; the Code/Preview pane opens on demand or on "Run Preview".
+    this.previewOpen = false;
     this.renderShell();
     this.bindEvents();
+    this.applyLayoutState();
     this.syncBanner();
 
     await Promise.all([this.initWorkspace(), this.initKnowledge(), this.initCapabilities()]);
@@ -174,7 +200,6 @@ export class OfflineStudioApp {
     const { profile, selection } = await this.engine.detect();
     this.profile = profile;
     this.selection = selection;
-    this.updateTierBadge();
     this.syncBanner();
   }
 
@@ -182,123 +207,177 @@ export class OfflineStudioApp {
     this.root.innerHTML = '';
     const shell = document.createElement('div');
     shell.className = 'app-shell';
+
+    // Top bar controls (calm, single-row layout)
+    this.toggleSidebarBtn = document.createElement('button');
+    this.toggleSidebarBtn.type = 'button';
+    this.toggleSidebarBtn.id = 'btn-toggle-sidebar';
+    this.toggleSidebarBtn.className = 'btn btn-ghost';
+    this.toggleSidebarBtn.innerHTML = `${ICON_PANEL}<span>PDFs &amp; Files</span>`;
+    this.banner.mountLeftControl(this.toggleSidebarBtn);
+
+    this.modelSelectEl = document.createElement('select');
+    this.modelSelectEl.id = 'model-select';
+    this.modelSelectEl.className = 'select topbar-select';
+    this.modelSelectEl.setAttribute('aria-label', 'Select AI Model');
+    this.banner.mountRightControl(this.modelSelectEl);
+
+    this.downloadBtnEl = document.createElement('button');
+    this.downloadBtnEl.type = 'button';
+    this.downloadBtnEl.id = 'btn-download-model';
+    this.downloadBtnEl.className = 'btn btn-primary';
+    this.downloadBtnEl.textContent = 'Download AI';
+    this.banner.mountRightControl(this.downloadBtnEl);
+
+    this.togglePreviewBtn = document.createElement('button');
+    this.togglePreviewBtn.type = 'button';
+    this.togglePreviewBtn.id = 'btn-toggle-preview';
+    this.togglePreviewBtn.className = 'btn btn-ghost';
+    this.togglePreviewBtn.innerHTML = `${ICON_CODE}<span>Code</span>`;
+    this.banner.mountRightControl(this.togglePreviewBtn);
+
     shell.appendChild(this.banner.element);
 
     const grid = document.createElement('main');
-    grid.className = 'ide-grid';
+    grid.className = 'studio-grid';
+    this.gridEl = grid;
 
-    // LEFT PANE: Files & Knowledge
+    // LEFT DRAWER: Tabbed PDFs & Docs | Files (progressive disclosure)
     const leftPane = document.createElement('aside');
-    leftPane.className = 'pane pane-left';
+    leftPane.className = 'sidebar';
+    leftPane.setAttribute('aria-label', 'PDFs and Workspace Files');
     leftPane.innerHTML = `
-      <section class="panel-section">
-        <div class="section-header">
-          <h3>Workspace</h3>
-          <span id="backend-badge" class="pill pill-muted">…</span>
-        </div>
-        <div class="btn-row">
-          <button type="button" id="btn-open-folder" class="btn btn-xs">Open Folder</button>
-          <button type="button" id="btn-import-folder" class="btn btn-xs">Import</button>
-          <button type="button" id="btn-new-file" class="btn btn-xs">+ File</button>
-          <button type="button" id="btn-export-zip" class="btn btn-xs">ZIP</button>
-        </div>
-        <input id="input-webkitdir" type="file" webkitdirectory multiple class="hidden" />
-        <ul id="file-list" class="file-list"></ul>
-      </section>
-      <section class="panel-section">
-        <div class="section-header">
-          <h3>Knowledge</h3>
-          <span id="knowledge-count" class="muted small">0 chunks</span>
-        </div>
-        <div id="dropzone" class="dropzone" tabindex="0">
-          Drop private <strong>.pdf, .py, .html, .md, .txt</strong><br/>
-          <span class="muted small">Stays locally in IndexedDB — never uploaded.</span>
+      <div class="sidebar-tabs" role="tablist">
+        <button type="button" id="tab-pdfs" class="tab active" role="tab" aria-selected="true">PDFs &amp; Docs</button>
+        <button type="button" id="tab-files" class="tab" role="tab" aria-selected="false">Files</button>
+      </div>
+      <div id="panel-pdfs" class="sidebar-panel" role="tabpanel">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload private PDF or code files">
+          <div class="dropzone-icon">${ICON_UPLOAD}</div>
+          <div class="dropzone-title">Drop PDF or code files</div>
+          <div class="muted small">Stays private on this device (IndexedDB)</div>
           <input id="input-private-files" type="file" multiple accept=".pdf,.py,.html,.css,.js,.ts,.md,.txt" class="hidden" />
         </div>
-        <div id="drop-status" class="muted small"></div>
-        <ul id="private-docs-list" class="private-list"></ul>
-        <input id="search-input" type="search" class="input" placeholder="Instant offline BM25 search…" />
+        <div id="drop-status" class="status-note"></div>
+        <div class="section-meta">
+          <span class="muted small">Search knowledge</span>
+          <span id="knowledge-count" class="muted small">0 chunks</span>
+        </div>
+        <input id="search-input" type="search" class="input" placeholder="Search PDFs &amp; notes…" aria-label="Search knowledge" />
         <div id="search-results" class="search-results"></div>
-      </section>
+        <ul id="private-docs-list" class="private-list"></ul>
+      </div>
+      <div id="panel-files" class="sidebar-panel hidden" role="tabpanel">
+        <div class="btn-row">
+          <button type="button" id="btn-open-folder" class="btn btn-sm">Open Folder</button>
+          <button type="button" id="btn-import-folder" class="btn btn-sm">Import</button>
+          <button type="button" id="btn-new-file" class="btn btn-sm">+ New</button>
+          <button type="button" id="btn-export-zip" class="btn btn-sm">ZIP</button>
+        </div>
+        <input id="input-webkitdir" type="file" webkitdirectory multiple class="hidden" />
+        <div class="section-meta">
+          <span class="muted small">Workspace files</span>
+          <span id="backend-badge" class="pill pill-muted">OPFS</span>
+        </div>
+        <ul id="file-list" class="file-list"></ul>
+      </div>
     `;
 
-    // CENTER PANE: Chat
+    // CENTER: Clean, spacious chat stage
     const centerPane = document.createElement('section');
-    centerPane.className = 'pane pane-center';
+    centerPane.className = 'chat-stage';
     centerPane.innerHTML = `
-      <div class="chat-toolbar">
-        <div class="chat-toolbar-left">
-          <span id="tier-badge" class="pill pill-muted">Probing…</span>
-          <select id="model-select" class="select" aria-label="Select AI Model"></select>
+      <div id="device-lost-bar" class="warning-bar stage-warning hidden"></div>
+      <div id="chat-scroll" class="chat-scroll">
+        <div id="empty-hero" class="empty-hero">
+          <h1>What should we build today?</h1>
+          <p class="muted">Upload a PDF with code instructions, or ask Gemma to think through and write runnable code offline.</p>
+          <div class="starter-grid">
+            <button type="button" class="starter-card" data-prompt="Build a complete single-file offline HTML/CSS/JS app for: ">
+              <strong>Build an HTML app</strong>
+              <span>Live preview in one click</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="Follow the uploaded PDF code instructions and generate the complete runnable code.">
+              <strong>Follow my PDF</strong>
+              <span>Uses your uploaded guides</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="Write a clean, well-structured Python script for: ">
+              <strong>Write Python code</strong>
+              <span>Step-by-step reasoning</span>
+            </button>
+          </div>
         </div>
-        <div class="btn-row">
-          <button type="button" id="btn-download-model" class="btn btn-primary btn-xs">Download for Offline Use</button>
-          <button type="button" id="btn-abort" class="btn btn-xs" disabled>Stop</button>
-          <button type="button" id="btn-clear-chat" class="btn btn-xs" title="Reset conversation context">Clear</button>
-        </div>
+        <div id="chat-messages" class="chat-messages"></div>
       </div>
-      <div id="device-lost-bar" class="warning-bar hidden"></div>
-      <div id="chat-messages" class="chat-messages"></div>
-      <div class="composer-extras">
-        <div class="prompt-chips">
-          <button type="button" class="chip" data-prompt="Build a complete single-file offline HTML/CSS/JS app for: ">Build HTML App</button>
-          <button type="button" class="chip" data-prompt="Follow the uploaded PDF code instructions and generate the complete runnable code.">Follow PDF</button>
-          <button type="button" class="chip" data-prompt="Review and improve the active file in my editor. Explain any bugs and output the fixed code.">Debug Active File</button>
-          <button type="button" class="chip" data-prompt="Write a clean, well-structured Python script for: ">Python Script</button>
-        </div>
-        <div class="composer-toggles">
-          <label class="toggle-label" title="Ask the model to reason step-by-step inside a collapsible Thinking box before answering">
-            <input type="checkbox" id="toggle-deep-think" checked />
-            Deep Think
-          </label>
-          <label class="toggle-label" title="Include a snippet of the currently open editor file in your prompt context">
-            <input type="checkbox" id="toggle-active-file" checked />
-            Active file
-          </label>
-        </div>
+      <div class="composer-wrap">
+        <form id="chat-form" class="composer-box">
+          <textarea id="prompt-input" rows="2" placeholder="Ask about your PDFs or describe the code you want…"></textarea>
+          <div class="composer-footer">
+            <div class="composer-toggles">
+              <label class="toggle-label" title="Reason step-by-step inside a collapsible box before answering">
+                <input type="checkbox" id="toggle-deep-think" checked />
+                Deep Think
+              </label>
+              <label class="toggle-label" title="Include the open editor file in context">
+                <input type="checkbox" id="toggle-active-file" checked />
+                Active file
+              </label>
+              <button type="button" id="btn-clear-chat" class="link-btn" title="Start a fresh chat">New chat</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-abort" class="btn btn-sm hidden" disabled>Stop</button>
+              <button type="submit" id="btn-send" class="btn btn-primary btn-send" aria-label="Send message">
+                ${ICON_SEND}
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
-      <form id="chat-form" class="chat-composer">
-        <textarea id="prompt-input" rows="2" placeholder="Ask about your PDFs/code or request an HTML/JS/Python edit…"></textarea>
-        <button type="submit" id="btn-send" class="btn btn-primary">Send</button>
-      </form>
     `;
 
-    // RIGHT PANE: Editor & Live HTML Sandbox
+    // RIGHT: Clean Code & Live Preview pane
     const rightPane = document.createElement('section');
-    rightPane.className = 'pane pane-right';
+    rightPane.className = 'preview-pane';
+    rightPane.setAttribute('aria-label', 'Code editor and live preview');
     rightPane.innerHTML = `
-      <div class="editor-toolbar">
+      <div class="preview-toolbar">
         <span id="active-file-label" class="file-title">index.html</span>
+        <div class="segmented" role="group" aria-label="View mode">
+          <button type="button" id="btn-mode-preview" class="seg-btn active">Preview</button>
+          <button type="button" id="btn-mode-split" class="seg-btn">Split</button>
+          <button type="button" id="btn-mode-code" class="seg-btn">Code</button>
+        </div>
         <div class="btn-row">
-          <button type="button" id="btn-mode-code" class="btn btn-xs">Code</button>
-          <button type="button" id="btn-mode-split" class="btn btn-xs btn-active">Split</button>
-          <button type="button" id="btn-mode-preview" class="btn btn-xs">Preview</button>
-          <button type="button" id="btn-save-file" class="btn btn-xs btn-primary">Save</button>
-          <button type="button" id="btn-dl-file" class="btn btn-xs">DL</button>
+          <button type="button" id="btn-save-file" class="btn btn-sm btn-primary">Save</button>
+          <button type="button" id="btn-dl-file" class="btn btn-sm" title="Download active file">Export</button>
         </div>
       </div>
-      <div id="right-body" class="right-body mode-split">
+      <div id="right-body" class="right-body mode-preview">
         <textarea id="code-editor" class="code-editor" spellcheck="false" aria-label="Code editor"></textarea>
         <iframe id="html-preview" class="html-preview" sandbox="allow-scripts" title="Offline Live HTML Preview"></iframe>
       </div>
     `;
 
+    this.sidebarEl = leftPane;
+    this.rightPaneEl = rightPane;
     grid.append(leftPane, centerPane, rightPane);
     shell.appendChild(grid);
     this.root.appendChild(shell);
 
+    this.tabPdfsBtn = this.q<HTMLButtonElement>('#tab-pdfs');
+    this.tabFilesBtn = this.q<HTMLButtonElement>('#tab-files');
+    this.panelPdfsEl = this.q('#panel-pdfs');
+    this.panelFilesEl = this.q('#panel-files');
     this.fileListEl = this.q('#file-list');
     this.backendBadgeEl = this.q('#backend-badge');
     this.knowledgeCountEl = this.q('#knowledge-count');
     this.privateDocsListEl = this.q('#private-docs-list');
     this.searchInputEl = this.q<HTMLInputElement>('#search-input');
     this.searchResultsEl = this.q('#search-results');
-    this.tierBadgeEl = this.q('#tier-badge');
-    this.modelSelectEl = this.q<HTMLSelectElement>('#model-select');
-    this.downloadBtnEl = this.q<HTMLButtonElement>('#btn-download-model');
     this.abortBtnEl = this.q<HTMLButtonElement>('#btn-abort');
     this.deviceLostBarEl = this.q('#device-lost-bar');
     this.messagesEl = this.q('#chat-messages');
+    this.emptyHeroEl = this.q('#empty-hero');
     this.promptInputEl = this.q<HTMLTextAreaElement>('#prompt-input');
     this.sendBtnEl = this.q<HTMLButtonElement>('#btn-send');
     this.deepThinkEl = this.q<HTMLInputElement>('#toggle-deep-think');
@@ -308,10 +387,6 @@ export class OfflineStudioApp {
     this.previewEl = this.q<HTMLIFrameElement>('#html-preview');
     this.rightBodyEl = this.q('#right-body');
     this.dropStatusEl = this.q('#drop-status');
-
-    this.appendAssistantMessage(
-      'Welcome to Offline AI Coding Studio. Instant Survival Mode (offline BM25 search, code editor, and live HTML sandbox) is active immediately with zero model download. Click "Download for Offline Use" above to load the recommended local AI model for your hardware.',
-    );
   }
 
   private q<T extends HTMLElement = HTMLElement>(selector: string): T {
@@ -320,7 +395,38 @@ export class OfflineStudioApp {
     return el as T;
   }
 
+  private applyLayoutState(): void {
+    this.sidebarEl.classList.toggle('hidden', !this.sidebarOpen);
+    this.rightPaneEl.classList.toggle('hidden', !this.previewOpen);
+    this.toggleSidebarBtn.classList.toggle('btn-active', this.sidebarOpen);
+    this.togglePreviewBtn.classList.toggle('btn-active', this.previewOpen);
+    this.gridEl.classList.toggle('with-sidebar', this.sidebarOpen);
+    this.gridEl.classList.toggle('with-preview', this.previewOpen);
+  }
+
+  private setSidebarTab(tab: 'pdfs' | 'files'): void {
+    const isPdfs = tab === 'pdfs';
+    this.tabPdfsBtn.classList.toggle('active', isPdfs);
+    this.tabPdfsBtn.setAttribute('aria-selected', String(isPdfs));
+    this.tabFilesBtn.classList.toggle('active', !isPdfs);
+    this.tabFilesBtn.setAttribute('aria-selected', String(!isPdfs));
+    this.panelPdfsEl.classList.toggle('hidden', !isPdfs);
+    this.panelFilesEl.classList.toggle('hidden', isPdfs);
+  }
+
   private bindEvents(): void {
+    this.toggleSidebarBtn.addEventListener('click', () => {
+      this.sidebarOpen = !this.sidebarOpen;
+      this.applyLayoutState();
+    });
+    this.togglePreviewBtn.addEventListener('click', () => {
+      this.previewOpen = !this.previewOpen;
+      this.applyLayoutState();
+      if (this.previewOpen) this.updatePreviewIfHtml();
+    });
+    this.tabPdfsBtn.addEventListener('click', () => this.setSidebarTab('pdfs'));
+    this.tabFilesBtn.addEventListener('click', () => this.setSidebarTab('files'));
+
     this.q('#btn-open-folder').addEventListener('click', () => {
       void this.handleOpenFolder();
     });
@@ -378,11 +484,11 @@ export class OfflineStudioApp {
     this.q('#btn-clear-chat').addEventListener('click', () => {
       this.chatHistory = [];
       this.messagesEl.innerHTML = '';
-      this.appendSystemNote('Chat context cleared.');
+      this.emptyHeroEl.classList.remove('hidden');
     });
-    for (const chip of this.root.querySelectorAll<HTMLButtonElement>('.chip[data-prompt]')) {
-      chip.addEventListener('click', () => {
-        this.promptInputEl.value = chip.dataset.prompt ?? '';
+    for (const card of this.root.querySelectorAll<HTMLButtonElement>('.starter-card[data-prompt]')) {
+      card.addEventListener('click', () => {
+        this.promptInputEl.value = card.dataset.prompt ?? '';
         this.promptInputEl.focus();
       });
     }
@@ -400,9 +506,9 @@ export class OfflineStudioApp {
     });
 
     // Right pane controls
-    this.q('#btn-mode-code').addEventListener('click', () => this.setRightMode('code'));
-    this.q('#btn-mode-split').addEventListener('click', () => this.setRightMode('split'));
     this.q('#btn-mode-preview').addEventListener('click', () => this.setRightMode('preview'));
+    this.q('#btn-mode-split').addEventListener('click', () => this.setRightMode('split'));
+    this.q('#btn-mode-code').addEventListener('click', () => this.setRightMode('code'));
     this.q('#btn-save-file').addEventListener('click', () => {
       void this.saveCurrentFile();
     });
@@ -425,9 +531,9 @@ export class OfflineStudioApp {
   private setRightMode(mode: 'code' | 'split' | 'preview'): void {
     this.rightMode = mode;
     this.rightBodyEl.className = `right-body mode-${mode}`;
-    this.q('#btn-mode-code').classList.toggle('btn-active', mode === 'code');
-    this.q('#btn-mode-split').classList.toggle('btn-active', mode === 'split');
-    this.q('#btn-mode-preview').classList.toggle('btn-active', mode === 'preview');
+    this.q('#btn-mode-preview').classList.toggle('active', mode === 'preview');
+    this.q('#btn-mode-split').classList.toggle('active', mode === 'split');
+    this.q('#btn-mode-code').classList.toggle('active', mode === 'code');
     this.updatePreviewIfHtml();
   }
 
@@ -444,7 +550,7 @@ export class OfflineStudioApp {
 
   private updateBackendBadge(): void {
     const backend = this.workspace.getBackend();
-    this.backendBadgeEl.textContent = backend === 'fsa' ? 'Direct FS' : backend === 'opfs' ? 'OPFS' : 'RAM';
+    this.backendBadgeEl.textContent = backend === 'fsa' ? 'Local FS' : backend === 'opfs' ? 'OPFS' : 'RAM';
     const openBtn = this.q<HTMLButtonElement>('#btn-open-folder');
     openBtn.textContent = this.workspace.canOpenLocalFolder() ? 'Open Folder' : 'Virtual WS';
   }
@@ -458,7 +564,7 @@ export class OfflineStudioApp {
         await this.openFileInEditor(files[0]);
       }
     } catch (err) {
-      this.appendSystemNote(`Folder open cancelled or unavailable: ${err instanceof Error ? err.message : String(err)}`);
+      this.appendSystemNote(`Folder open cancelled: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -468,7 +574,7 @@ export class OfflineStudioApp {
     await this.refreshFileList();
     if (imported.length > 0) {
       await this.openFileInEditor(imported[0]);
-      this.appendSystemNote(`Imported ${imported.length} file(s) into ${this.workspace.getWorkspaceName()}.`);
+      this.appendSystemNote(`Imported ${imported.length} file(s).`);
     }
   }
 
@@ -480,6 +586,9 @@ export class OfflineStudioApp {
       await this.workspace.createFile(safe, '');
       await this.refreshFileList();
       await this.openFileInEditor(safe);
+      this.previewOpen = true;
+      this.setRightMode('code');
+      this.applyLayoutState();
     } catch (err) {
       this.appendSystemNote(err instanceof Error ? err.message : String(err));
     }
@@ -496,6 +605,8 @@ export class OfflineStudioApp {
       btn.textContent = path;
       btn.addEventListener('click', () => {
         void this.openFileInEditor(path);
+        this.previewOpen = true;
+        this.applyLayoutState();
       });
       li.appendChild(btn);
       this.fileListEl.appendChild(li);
@@ -529,7 +640,7 @@ export class OfflineStudioApp {
       this.previewEl.srcdoc = content;
     } else if (this.rightMode !== 'code') {
       const escaped = content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      this.previewEl.srcdoc = `<!doctype html><html><body style="font-family:ui-monospace,monospace;background:#0d1117;color:#c9d1d9;padding:1rem;white-space:pre-wrap;">${escaped}</body></html>`;
+      this.previewEl.srcdoc = `<!doctype html><html><body style="font-family:ui-monospace,monospace;background:#0f172a;color:#f8fafc;padding:1.25rem;white-space:pre-wrap;">${escaped}</body></html>`;
     }
   }
 
@@ -571,8 +682,8 @@ export class OfflineStudioApp {
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'btn btn-xs';
-        del.textContent = '×';
-        del.title = `Remove ${doc.name}`;
+        del.textContent = 'Remove';
+        del.setAttribute('aria-label', `Remove ${doc.name}`);
         del.addEventListener('click', () => {
           void this.localStore.deleteDocument(doc.source).then(async () => {
             this.privateChunks = await this.localStore.getAllChunks();
@@ -591,10 +702,19 @@ export class OfflineStudioApp {
   private extractPdfViaWorker(file: File): Promise<KnowledgeChunk[]> {
     if (!this.pdfWorker) {
       this.pdfWorker = new Worker(new URL('../knowledge/pdf.worker.ts', import.meta.url), { type: 'module' });
-      this.pdfWorker.onmessage = (event: MessageEvent<{ type: string; requestId: string; currentPage?: number; totalPages?: number; chunks?: KnowledgeChunk[]; message?: string }>) => {
+      this.pdfWorker.onmessage = (
+        event: MessageEvent<{
+          type: string;
+          requestId: string;
+          currentPage?: number;
+          totalPages?: number;
+          chunks?: KnowledgeChunk[];
+          message?: string;
+        }>,
+      ) => {
         const msg = event.data;
         if (msg.type === 'progress') {
-          this.dropStatusEl.textContent = `Parsing PDF page ${msg.currentPage}/${msg.totalPages}…`;
+          this.dropStatusEl.textContent = `Reading page ${msg.currentPage} of ${msg.totalPages}…`;
           return;
         }
         const job = this.pdfJobs.get(msg.requestId);
@@ -621,7 +741,7 @@ export class OfflineStudioApp {
   private async handlePrivateKnowledgeFiles(files: File[]): Promise<void> {
     for (const file of files) {
       try {
-        this.dropStatusEl.textContent = `Indexing ${file.name} locally…`;
+        this.dropStatusEl.textContent = `Indexing ${file.name}…`;
         const isPdf = file.name.toLowerCase().endsWith('.pdf');
         const source = `private/${normalizePath(file.name)}`;
         const chunks = isPdf
@@ -629,7 +749,7 @@ export class OfflineStudioApp {
           : chunkText(await file.text(), source, 'private');
 
         if (isPdf && chunks.length === 0) {
-          this.dropStatusEl.textContent = `${file.name} appears to be scanned/image-only (no selectable text found).`;
+          this.dropStatusEl.textContent = `${file.name} has no selectable text (scanned image PDF).`;
           continue;
         }
 
@@ -640,7 +760,7 @@ export class OfflineStudioApp {
           addedAt: new Date().toISOString(),
           chunks,
         });
-        this.dropStatusEl.textContent = `Saved ${file.name} (${chunks.length} chunks) to IndexedDB.`;
+        this.dropStatusEl.textContent = `Added ${file.name} (${chunks.length} sections).`;
       } catch (err) {
         this.dropStatusEl.textContent = `Failed on ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
       }
@@ -659,7 +779,7 @@ export class OfflineStudioApp {
     if (hits.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'muted small';
-      empty.textContent = 'No matching chunks.';
+      empty.textContent = 'No matching sections.';
       this.searchResultsEl.appendChild(empty);
       return;
     }
@@ -669,10 +789,10 @@ export class OfflineStudioApp {
       item.className = 'search-hit';
       const cite = document.createElement('div');
       cite.className = 'search-cite';
-      cite.textContent = `${formatCitation(hit.chunk)} · ${hit.score.toFixed(2)}`;
+      cite.textContent = formatCitation(hit.chunk);
       const snippet = document.createElement('div');
       snippet.className = 'search-snippet';
-      snippet.textContent = hit.chunk.text.slice(0, 180) + (hit.chunk.text.length > 180 ? '…' : '');
+      snippet.textContent = hit.chunk.text.slice(0, 160) + (hit.chunk.text.length > 160 ? '…' : '');
       item.append(cite, snippet);
       this.searchResultsEl.appendChild(item);
     }
@@ -683,7 +803,6 @@ export class OfflineStudioApp {
     this.profile = profile;
     this.selection = selection;
     this.populateModelSelect(selection);
-    this.updateTierBadge();
     this.syncBanner();
   }
 
@@ -694,14 +813,14 @@ export class OfflineStudioApp {
     if (selection.modelId && selection.engine !== 'survival') {
       options.push({
         value: `${selection.engine}::${selection.modelId}::${selection.contextWindowSize}`,
-        label: `Tier ${selection.tier}: ${selection.label} (~${selection.estimatedDownloadMB} MB)`,
+        label: selection.label,
       });
     }
 
     for (const alt of selection.alternatives) {
       options.push({
         value: `${alt.engine}::${alt.id}::${alt.contextWindowSize}`,
-        label: `Tier ${alt.tier}: ${alt.label} (~${alt.estimatedDownloadMB} MB)`,
+        label: alt.label,
       });
     }
 
@@ -709,7 +828,7 @@ export class OfflineStudioApp {
       for (const m of WASM_MODELS) {
         options.push({
           value: `wasm::${m.id}::${m.contextWindowSize}`,
-          label: `Tier 2: ${m.label} (~${m.estimatedDownloadMB} MB)`,
+          label: m.label,
         });
       }
     }
@@ -719,20 +838,6 @@ export class OfflineStudioApp {
       el.value = opt.value;
       el.textContent = opt.label;
       this.modelSelectEl.appendChild(el);
-    }
-  }
-
-  private updateTierBadge(): void {
-    const activeEngine = this.engine.getActiveEngine();
-    if (activeEngine === 'webllm') {
-      this.tierBadgeEl.textContent = 'Tier 1 • WebGPU';
-      this.tierBadgeEl.className = 'pill pill-green';
-    } else if (activeEngine === 'wasm') {
-      this.tierBadgeEl.textContent = 'Tier 2 • WASM CPU';
-      this.tierBadgeEl.className = 'pill pill-blue';
-    } else if (this.selection) {
-      this.tierBadgeEl.textContent = `Tier ${this.selection.tier} Ready`;
-      this.tierBadgeEl.className = 'pill pill-amber';
     }
   }
 
@@ -748,8 +853,9 @@ export class OfflineStudioApp {
         modelId,
         contextWindowSize,
       });
-      this.appendSystemNote(`Model ready offline: ${modelId} (context ${contextWindowSize}).`);
+      this.appendSystemNote(`AI ready offline: ${modelId}`);
     } catch (err) {
+      this.downloadBtnEl.textContent = 'Retry Download';
       this.appendSystemNote(`Model load failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.syncBanner();
@@ -760,9 +866,9 @@ export class OfflineStudioApp {
     this.deviceLostBarEl.classList.add('hidden');
     try {
       await this.engine.fallbackToWasm();
-      this.appendSystemNote('Switched to Tier 2 WASM CPU fallback.');
+      this.appendSystemNote('Switched to CPU WASM mode.');
     } catch (err) {
-      this.appendSystemNote(`WASM fallback failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.appendSystemNote(`CPU fallback failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -784,6 +890,7 @@ export class OfflineStudioApp {
     const prompt = this.promptInputEl.value.trim();
     if (!prompt) return;
     this.promptInputEl.value = '';
+    this.emptyHeroEl.classList.add('hidden');
     this.appendUserMessage(prompt);
 
     const hits = this.bm25.search(prompt, 5);
@@ -796,12 +903,12 @@ export class OfflineStudioApp {
     if (this.engine.getActiveEngine() === 'survival') {
       if (hits.length === 0) {
         this.appendAssistantMessage(
-          'No model is loaded yet (Tier 3 Survival Mode) and no knowledge chunks matched your query. Drop PDFs/docs into the Private Dropzone or click "Download for Offline Use" for AI chat.',
+          'No AI model is downloaded yet. Open **PDFs & Files** to upload notes for instant search, or click **Download AI** at the top right for full coding chat.',
         );
         return;
       }
       const reply = [
-        'Instant Survival Mode — top offline knowledge matches:',
+        'Instant offline search matches (click **Download AI** above for full AI code generation):',
         ...hits.map((h) => `\n[${formatCitation(h.chunk)}]\n${h.chunk.text}`),
       ].join('\n');
       this.appendAssistantMessage(reply, rag.citations);
@@ -827,19 +934,18 @@ export class OfflineStudioApp {
     const recentHistory = this.chatHistory.slice(-6);
     const messages: ChatMessage[] = [{ role: 'system', content: systemContent }, ...recentHistory];
 
-    const bubble = this.appendAssistantMessage('…', rag.citations);
+    const bubble = this.appendAssistantMessage('Thinking…', rag.citations);
     const bodyEl = bubble.querySelector('.msg-body') as HTMLElement;
     let streamed = '';
     const isWasm = this.engine.getActiveEngine() === 'wasm';
     const maxTokens = isWasm ? (deepThink ? 768 : 512) : deepThink ? 2048 : 1024;
     const temperature = deepThink ? 0.3 : 0.15;
 
-    // Temporarily stream tokens directly into the active assistant bubble.
     const prevOnToken = (this.engine as unknown as { events: { onToken?: (t: string) => void } }).events.onToken;
     (this.engine as unknown as { events: { onToken?: (t: string) => void } }).events.onToken = (tok: string) => {
       streamed += tok;
       renderRichMessage(bodyEl, streamed, { isStreaming: true });
-      this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+      this.scrollChatToBottom();
     };
 
     try {
@@ -853,6 +959,11 @@ export class OfflineStudioApp {
     } finally {
       (this.engine as unknown as { events: { onToken?: (t: string) => void } }).events.onToken = prevOnToken;
     }
+  }
+
+  private scrollChatToBottom(): void {
+    const scroller = this.root.querySelector('#chat-scroll');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
   private attachRichWidgets(container: HTMLElement, text: string): void {
@@ -881,13 +992,16 @@ export class OfflineStudioApp {
     if (action.action === 'read_file') {
       const header = document.createElement('div');
       header.className = 'diff-header';
-      header.textContent = `read_file → ${action.path}`;
+      header.textContent = `Open ${action.path}`;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-xs';
-      btn.textContent = 'Open in Editor';
+      btn.textContent = 'Open';
       btn.addEventListener('click', () => {
         void this.openFileInEditor(action.path);
+        this.previewOpen = true;
+        this.setRightMode('code');
+        this.applyLayoutState();
       });
       header.appendChild(btn);
       card.appendChild(header);
@@ -903,18 +1017,18 @@ export class OfflineStudioApp {
     const header = document.createElement('div');
     header.className = 'diff-header';
     const title = document.createElement('span');
-    title.textContent = `${action.action} → ${action.path} (+${diff.added} / -${diff.removed})`;
+    title.textContent = `${action.path} (+${diff.added} / -${diff.removed})`;
 
     const btns = document.createElement('div');
     btns.className = 'btn-row';
     const approve = document.createElement('button');
     approve.type = 'button';
     approve.className = 'btn btn-xs btn-primary';
-    approve.textContent = 'Approve';
+    approve.textContent = 'Apply';
     const reject = document.createElement('button');
     reject.type = 'button';
     reject.className = 'btn btn-xs';
-    reject.textContent = 'Reject';
+    reject.textContent = 'Dismiss';
 
     approve.addEventListener('click', () => {
       void this.workspace.writeFile(action.path, after).then(async () => {
@@ -923,13 +1037,15 @@ export class OfflineStudioApp {
         title.textContent = `Applied → ${action.path}`;
         await this.refreshFileList();
         await this.openFileInEditor(action.path);
+        this.previewOpen = true;
+        this.applyLayoutState();
       });
     });
 
     reject.addEventListener('click', () => {
       approve.disabled = true;
       reject.disabled = true;
-      title.textContent = `Rejected → ${action.path}`;
+      title.textContent = `Dismissed → ${action.path}`;
     });
 
     btns.append(approve, reject);
@@ -946,22 +1062,14 @@ export class OfflineStudioApp {
 
     card.append(header, pre);
     container.appendChild(card);
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
-  }
-
-  private appendUserMessage(text: string): void {
-    const el = document.createElement('div');
-    el.className = 'msg msg-user';
-    el.textContent = text;
-    this.messagesEl.appendChild(el);
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    this.scrollChatToBottom();
   }
 
   private renderRichInto(target: HTMLElement, text: string): void {
     renderRichMessage(target, text, {
       onCopyCode: (code, btn) => {
         void copyText(code).then(() => {
-          btn.textContent = 'Copied!';
+          btn.textContent = 'Copied';
           setTimeout(() => (btn.textContent = 'Copy'), 1200);
         });
       },
@@ -973,20 +1081,31 @@ export class OfflineStudioApp {
         void this.workspace.writeFile(targetPath, code).then(async () => {
           await this.refreshFileList();
           await this.openFileInEditor(targetPath);
-          this.appendSystemNote(`Loaded generated code into ${targetPath}.`);
+          this.previewOpen = true;
+          this.setRightMode(language === 'html' || language === 'htm' ? 'split' : 'code');
+          this.applyLayoutState();
         });
       },
       onRunPreview: (code) => {
-        void this.workspace.writeFile(this.activeFile.endsWith('.html') ? this.activeFile : 'generated.html', code).then(async (saved) => {
+        const targetPath = this.activeFile.endsWith('.html') ? this.activeFile : 'generated.html';
+        void this.workspace.writeFile(targetPath, code).then(async (saved) => {
           await this.refreshFileList();
           await this.openFileInEditor(saved);
-          if (this.rightMode === 'code') {
-            this.setRightMode('split');
-          }
+          this.previewOpen = true;
+          this.setRightMode('preview');
+          this.applyLayoutState();
           this.previewEl.srcdoc = code;
         });
       },
     });
+  }
+
+  private appendUserMessage(text: string): void {
+    const el = document.createElement('div');
+    el.className = 'msg msg-user';
+    el.textContent = text;
+    this.messagesEl.appendChild(el);
+    this.scrollChatToBottom();
   }
 
   private appendAssistantMessage(text: string, citations: string[] = []): HTMLElement {
@@ -1011,7 +1130,7 @@ export class OfflineStudioApp {
 
     this.attachRichWidgets(el, text);
     this.messagesEl.appendChild(el);
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    this.scrollChatToBottom();
     return el;
   }
 
@@ -1020,6 +1139,6 @@ export class OfflineStudioApp {
     el.className = 'msg msg-system';
     el.textContent = text;
     this.messagesEl.appendChild(el);
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    this.scrollChatToBottom();
   }
 }
