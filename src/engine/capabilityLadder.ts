@@ -11,9 +11,11 @@ export const MIN_LLM_MEMORY_GB = 4;
 
 export const DEFAULT_WEBLLM_F16_IDS = [
   'gemma-4-E2B-it-q4f16_1-MLC',
+  'Qwen3.5-9B-q4f16_1-MLC',
   'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC',
   'Qwen3.5-4B-q4f16_1-MLC',
   'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC',
+  'Qwen3.5-2B-q4f16_1-MLC',
   'gemma-2-2b-it-q4f16_1-MLC',
   'gemma3-1b-it-q4f16_1-MLC',
   'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
@@ -62,6 +64,7 @@ export const BUILTIN_WEBLLM_CATALOG: WebLLMModelRecordLike[] = [
   { model_id: 'gemma-2-2b-it-q4f16_1-MLC', vram_required_MB: 1895, low_resource_required: false, overrides: { context_window_size: 4096 } },
   { model_id: 'gemma-2-2b-it-q4f32_1-MLC', vram_required_MB: 2509, low_resource_required: false, overrides: { context_window_size: 4096 } },
   { model_id: 'gemma3-1b-it-q4f16_1-MLC', vram_required_MB: 711, low_resource_required: true, overrides: { context_window_size: 4096 } },
+  { model_id: 'Qwen3.5-9B-q4f16_1-MLC', vram_required_MB: 6433, low_resource_required: false, overrides: { context_window_size: 4096 } },
   { model_id: 'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC', vram_required_MB: 5107, low_resource_required: false },
   { model_id: 'Qwen3.5-4B-q4f16_1-MLC', vram_required_MB: 3868, low_resource_required: false },
   { model_id: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC', vram_required_MB: 2505, low_resource_required: true },
@@ -89,8 +92,8 @@ function fitsStorage(availableGB: number | null, neededMB: number): boolean {
 }
 
 function chooseContextWindow(profile: HardwareProfile, modelId: string): number {
-  // Keep Gemma MLC models at their tested 4096 KV-cache budget to avoid laptop GPU OOM.
-  if (/^gemma/i.test(modelId)) {
+  // Keep Gemma MLC and 9B Qwen3.5 models at their tested 4096 KV-cache budget to avoid laptop GPU OOM.
+  if (/^gemma/i.test(modelId) || modelId.includes('Qwen3.5-9B')) {
     return 4096;
   }
   if (profile.deviceMemoryGB !== null && profile.deviceMemoryGB < 8) {
