@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "generatedAt": "2027-01-01T18:15:11.693725+00:00",
+  "totalChunks": 4,
+  "alwaysCount": 1,
+  "docCount": 3,
+  "chunks": [
+    {
+      "id": "always/rules.md#c1",
+      "source": "always/rules.md",
+      "kind": "always",
+      "page": null,
+      "startLine": 1,
+      "endLine": 7,
+      "text": "# Always-On Coding Rules\n\n- Write minimal, readable, cross-platform code with zero external CDN dependencies.\n- Normalize all file paths to POSIX forward slashes (`/`), even on Windows.\n- Prefer plain HTML/CSS/JS that runs offline inside a sandboxed iframe when building quick demos.\n- When suggesting terminal commands, include clear Bash and PowerShell equivalents.\n- To propose a file edit, emit a fenced JSON block with `action` (`read_file`, `write_file`, or `create_file`), `path`, and `content`."
+    },
+    {
+      "id": "docs/starter-guide.md#c1",
+      "source": "docs/starter-guide.md",
+      "kind": "doc",
+      "page": null,
+      "startLine": 1,
+      "endLine": 19,
+      "text": "# Universal Offline AI Coding Studio — Starter Guide\n\nThis knowledge file is compiled into `public/knowledge.json` by `scripts/build_knowledge.py` so BM25 offline search works immediately even with zero LLM downloaded (Tier 3: Instant Survival Mode).\n\n## Adding Knowledge Files\n\n1. **Public / reusable reference files:** Place `.pdf`, `.py`, `.html`, `.css`, `.js`, `.ts`, `.md`, or `.txt` files inside `source_knowledge/docs/`.\n2. **Short always-injected checklists:** Place concise rules inside `source_knowledge/always/` (capped at 1,500 characters in prompts).\n3. **Rebuild the index:** Run `python3 scripts/build_knowledge.py` and push to update your hosted web address.\n4. **Private documents:** Never put private PDFs in `source_knowledge/`. Drag and drop them into the app's **Private Dropzone** — they are parsed in-browser via `pdfjs-dist` and stored locally in IndexedDB.\n\n## Quick Offline HTML Sandbox Example\n\n```html\n<!doctype html>\n<html>\n  <head>\n    <meta charset=\"utf-8\" />\n    <tit"
+    },
+    {
+      "id": "docs/starter-guide.md#c2",
+      "source": "docs/starter-guide.md",
+      "kind": "doc",
+      "page": null,
+      "startLine": 10,
+      "endLine": 44,
+      "text": "and stored locally in IndexedDB.\n\n## Quick Offline HTML Sandbox Example\n\n```html\n<!doctype html>\n<html>\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>Offline Demo</title>\n    <style>\n      body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; padding: 1.5rem; }\n      button { background: #238636; color: #fff; border: 0; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; }\n    </style>\n  </head>\n  <body>\n    <h1>Hello Offline World</h1>\n    <button onclick=\"document.getElementById('out').textContent = 'Ran offline at ' + new Date().toLocaleTimeString()\">Test JS</button>\n    <p id=\"out\"></p>\n  </body>\n</html>\n```\n\n## Cross-Platform Terminal Example\n\n- **Linux/macOS (Bash):** `python3 scripts/build_knowledge.py && npm run build`\n- **Windows (PowerShell):** `python scripts/build_knowledge.py; npm run build`\n\n## Python BM25 Snippet Reference\n\n```python\nimport math\nfrom collections import Counter\n\ndef bm25_score(query_tokens, doc_tokens, avg_dl, doc_freqs"
+    },
+    {
+      "id": "docs/starter-guide.md#c3",
+      "source": "docs/starter-guide.md",
+      "kind": "doc",
+      "page": null,
+      "startLine": 36,
+      "endLine": 57,
+      "text": "`\n\n## Python BM25 Snippet Reference\n\n```python\nimport math\nfrom collections import Counter\n\ndef bm25_score(query_tokens, doc_tokens, avg_dl, doc_freqs, total_docs, k1=1.5, b=0.75):\n    score = 0.0\n    dl = len(doc_tokens)\n    counts = Counter(doc_tokens)\n    for term in query_tokens:\n        tf = counts.get(term, 0)\n        if tf == 0:\n            continue\n        df = doc_freqs.get(term, 0)\n        idf = math.log(1 + (total_docs - df + 0.5) / (df + 0.5))\n        denom = tf + k1 * (1 - b + b * (dl / max(avg_dl, 1.0)))\n        score += idf * (tf * (k1 + 1)) / denom\n    return score\n```"
+    }
+  ]
+}
